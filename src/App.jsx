@@ -35,6 +35,10 @@ const getFrequencyLabel = (habit) => {
   return `${t}× a week`;
 };
 
+// Firestore rejects undefined values — strip them before any write.
+const sanitizeHabit = (h) =>
+  Object.fromEntries(Object.entries(h).filter(([, v]) => v !== undefined));
+
 const ACCENT_COLORS = [
   { id: "coral",   bg: "#FF6B5C", soft: "#FFE3DE" },
   { id: "lemon",   bg: "#FFD23F", soft: "#FFF4C2" },
@@ -594,7 +598,7 @@ export default function App() {
         const seeds = makeSeedHabits();
         lastSync.current.habits = JSON.stringify(seeds);
         setHabits(seeds);
-        setDoc(habitsDocRef, { list: seeds });
+        setDoc(habitsDocRef, { list: seeds.map(sanitizeHabit) });
       }
       markLoaded('habits');
     });
@@ -631,7 +635,7 @@ export default function App() {
     const json = JSON.stringify(habits);
     if (json === lastSync.current.habits) return;
     lastSync.current.habits = json;
-    setDoc(doc(db, 'users', user.uid, 'data', 'habits'), { list: habits });
+    setDoc(doc(db, 'users', user.uid, 'data', 'habits'), { list: habits.map(sanitizeHabit) });
   }, [habits]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -1555,7 +1559,7 @@ function HabitEditor({ habit, onClose, onSave }) {
       emoji,
       title: t,
       frequency,
-      weeklyTarget: frequency === "weekly" ? weeklyTarget : undefined,
+      ...(frequency === "weekly" && { weeklyTarget }),
       color,
       timeOfDay,
       pauses: habit?.pauses || [],
