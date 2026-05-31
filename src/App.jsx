@@ -349,10 +349,11 @@ function calculateStreak(habit) {
     return streak;
   }
 
-  // Weekly habits — count days, break only when a fully-elapsed past week missed target.
+  // Weekly habits — once a week's target is hit, every (non-paused) day of
+  // that week counts toward the streak, not just check-off days. The active
+  // run breaks at the first fully-elapsed past week that fell short.
   const target = getWeeklyTarget(habit);
 
-  // Count completions per week starting from current week back.
   const weekHits = (weekStart) => {
     let n = 0;
     for (let i = 0; i < 7; i++) {
@@ -363,29 +364,41 @@ function calculateStreak(habit) {
     return n;
   };
 
-  // Step 1: figure out how far back the active run goes (in weeks).
+  // Non-paused days in [start, endInclusive].
+  const activeDaysInRange = (start, endInclusive) => {
+    let n = 0;
+    let d = new Date(start);
+    while (d <= endInclusive) {
+      if (!isPausedOn(d)) n++;
+      d = addDays(d, 1);
+    }
+    return n;
+  };
+
+  // Past weeks: walk back from the week before this one, crediting full weeks
+  // (minus pauses) until we hit a week that didn't meet target.
   const currentWeekStart = startOfWeek(today);
   let weekCursor = addDays(currentWeekStart, -7);
-  let weeksBack = 0;
-  for (let w = 0; w < 260; w++) { // up to 5 years
+  for (let w = 0; w < 260; w++) {
     if (weekHits(weekCursor) >= target) {
-      weeksBack++;
+      const weekEnd = addDays(weekCursor, 6);
+      streak += activeDaysInRange(weekCursor, weekEnd);
       weekCursor = addDays(weekCursor, -7);
     } else {
       break;
     }
   }
 
-  // Earliest day in the active run = start of (currentWeek - weeksBack)
-  const runStart = addDays(currentWeekStart, -7 * weeksBack);
-
-  // Step 2: count completion days from runStart up through today
-  let day = new Date(runStart);
-  while (day <= today) {
-    if (!isPausedOn(day) && completionsSet.has(ymd(day))) {
-      streak++;
+  // Current week: if target already met, credit every non-paused day through
+  // today; otherwise credit just the actual completion days.
+  if (weekHits(currentWeekStart) >= target) {
+    streak += activeDaysInRange(currentWeekStart, today);
+  } else {
+    let day = new Date(currentWeekStart);
+    while (day <= today) {
+      if (!isPausedOn(day) && completionsSet.has(ymd(day))) streak++;
+      day = addDays(day, 1);
     }
-    day = addDays(day, 1);
   }
   return streak;
 }
@@ -453,6 +466,17 @@ function isDoneToday(habit) {
   return (habit.completions || []).includes(today) || (habit.tokenSpentDays || []).includes(today);
 }
 
+// A habit counts toward today's progress if it's daily, or if it's a weekly
+// habit that still needs reps this week, or if it was already completed today.
+// The "done today" clause keeps the denominator stable after the final rep of
+// a weekly target — otherwise the total would shrink at the moment of completion.
+function countsTowardToday(habit) {
+  if (habit.frequency === "daily") return true;
+  if (isDoneToday(habit)) return true;
+  const wp = weeklyProgress(habit);
+  return wp.done < wp.target;
+}
+
 // ---------- 30-day completion rate ----------
 // For daily habits: completions in last 30 active (non-paused) days / 30
 // For weekly habits: completions in last 30 days / (target × (30/7))
@@ -489,26 +513,6 @@ const TOKEN_THRESHOLD = 10;
 const TOKEN_CAP = 5;
 function tokensEarnedFor(completionCount) {
   return Math.min(TOKEN_CAP, Math.floor(completionCount / TOKEN_THRESHOLD));
-}
-
-// ---------- never miss twice signal ----------
-// True if: yesterday was an active (non-paused) day and was missed,
-// AND today is not yet done.
-function missedYesterday(habit) {
-  if (isHabitPaused(habit)) return false;
-  const yesterday = addDays(new Date(), -1);
-  yesterday.setHours(0,0,0,0);
-  const ypaused = makePauseChecker(habit)(yesterday);
-  if (ypaused) return false;
-  const yKey = ymd(yesterday);
-  const completions = new Set([...(habit.completions || []), ...(habit.tokenSpentDays || [])]);
-  if (completions.has(yKey)) return false;
-  if (isDoneToday(habit)) return false;
-  // Only show this cue if there's an active streak history (i.e. they've ever completed it)
-  // and they had a recent run going. Otherwise it's just a brand new habit.
-  const lastCompletion = (habit.completions || []).slice(-1)[0];
-  if (!lastCompletion) return false;
-  return true;
 }
 
 // ============================================================
@@ -776,13 +780,9 @@ export default function App() {
   };
 
   // ------------ derived ------------
-  const todayDone = habits.filter(isDoneToday).length;
-  const totalToday = habits.filter(h => {
-    if (h.frequency === "daily") return true;
-    // for X/week habits, show as "available today" only if not yet hit target
-    const wp = weeklyProgress(h);
-    return wp.done < wp.target;
-  }).length;
+  const dueHabits   = habits.filter(countsTowardToday);
+  const totalToday  = dueHabits.length;
+  const todayDone   = dueHabits.filter(isDoneToday).length;
   const longestStreak = habits.reduce((max, h) => Math.max(max, calculateStreak(h)), 0);
 
   if (authLoading)     return <LoadingSpinner />;
@@ -1127,7 +1127,6 @@ function HabitCard({ habit, index, isDragging, onDragStart, onDragOver, onDragEn
   const wp = weeklyProgress(habit);
   const freqLabel = getFrequencyLabel(habit);
   const paused = isHabitPaused(habit);
-  const showNeverMissTwice = !paused && missedYesterday(habit);
   const tokens = habit.restTokens || 0;
   const showPercent = habit.displayMode === "percent";
   const rate = completionRate30(habit);
@@ -1185,17 +1184,6 @@ function HabitCard({ habit, index, isDragging, onDragStart, onDragOver, onDragEn
     >
       {/* color tag stripe */}
       <div className="absolute left-0 top-0 bottom-0 w-2 pointer-events-none" style={{ background: accent.bg }} />
-
-      {/* Never miss twice banner */}
-      {showNeverMissTwice && (
-        <div
-          className="flex items-center gap-1.5 pl-4 pr-3 py-1.5 text-[11px] font-bold leading-tight"
-          style={{ background: "#FFD23F", color: "#1A1A1A", borderBottom: "2px solid #1A1A1A" }}
-        >
-          <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={3}/>
-          <span>Yesterday slipped. Today's the one — never miss twice.</span>
-        </div>
-      )}
 
       <div className="flex items-center gap-3 pl-4 pr-3 py-3">
         {/* emoji or paused indicator */}
