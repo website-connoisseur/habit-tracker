@@ -536,6 +536,7 @@ export default function App() {
   // ── Auth ────────────────────────────────────────────────────
   const [user, setUser]               = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [signInError, setSignInError] = useState(null);
 
   // ── App data (all loaded from Firestore after sign-in) ──────
   const [firestoreLoaded, setFirestoreLoaded] = useState(false);
@@ -559,7 +560,10 @@ export default function App() {
 
   // ── Auth listener ────────────────────────────────────────────
   useEffect(() => {
-    getRedirectResult(auth).catch(err => console.error('Sign-in redirect failed:', err));
+    getRedirectResult(auth).catch(err => {
+      console.error('Sign-in redirect failed:', err);
+      setSignInError(err?.message || String(err));
+    });
     return onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthLoading(false);
@@ -668,7 +672,13 @@ export default function App() {
   }, [firestoreLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Auth actions ─────────────────────────────────────────────
-  const handleSignIn  = () => signInWithRedirect(auth, googleProvider);
+  const handleSignIn  = () => {
+    setSignInError(null);
+    signInWithRedirect(auth, googleProvider).catch(err => {
+      console.error('Sign-in start failed:', err);
+      setSignInError(err?.message || String(err));
+    });
+  };
   const handleSignOut = () => { signOut(auth); setSettingsOpen(false); };
 
   // ------------ habit ops ------------
@@ -787,7 +797,7 @@ export default function App() {
   const longestStreak = habits.reduce((max, h) => Math.max(max, calculateStreak(h)), 0);
 
   if (authLoading)     return <LoadingSpinner />;
-  if (!user)           return <WelcomeScreen onSignIn={handleSignIn} />;
+  if (!user)           return <WelcomeScreen onSignIn={handleSignIn} error={signInError} />;
   if (!firestoreLoaded) return <LoadingSpinner theme={theme} />;
 
   return (
@@ -2280,7 +2290,7 @@ function GoogleIcon() {
   );
 }
 
-function WelcomeScreen({ onSignIn }) {
+function WelcomeScreen({ onSignIn, error }) {
   return (
     <div className="min-h-screen w-full grid place-items-center p-6" style={{ background: "#F5EFE0" }}>
       <StyleBlock theme="cream" />
@@ -2311,6 +2321,21 @@ function WelcomeScreen({ onSignIn }) {
           <GoogleIcon />
           Sign in with Google
         </button>
+        {error && (
+          <div
+            className="mt-5 p-3 rounded-xl text-left text-xs leading-relaxed"
+            style={{
+              background: "#FFE3DE",
+              color: "#1A1A1A",
+              border: "2px solid #1A1A1A",
+              boxShadow: "3px 3px 0 #1A1A1A",
+              wordBreak: "break-word",
+            }}
+          >
+            <div className="font-bold mb-1">Sign-in failed</div>
+            <div style={{ fontFamily: "monospace" }}>{error}</div>
+          </div>
+        )}
       </div>
     </div>
   );
