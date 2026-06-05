@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Plus, Check, Trash2, Edit3, Flame, X, ChevronLeft, ChevronRight, TrendingUp, Settings, Pause, Play, GripVertical, BookOpen, AlertCircle } from "lucide-react";
 import { auth, db, googleProvider } from './firebase';
-import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
 import { doc, setDoc, onSnapshot } from 'firebase/firestore';
 
 // ============================================================
@@ -559,6 +559,7 @@ export default function App() {
 
   // ── Auth listener ────────────────────────────────────────────
   useEffect(() => {
+    getRedirectResult(auth).catch(err => console.error('Sign-in redirect failed:', err));
     return onAuthStateChanged(auth, (u) => {
       setUser(u);
       setAuthLoading(false);
@@ -667,7 +668,7 @@ export default function App() {
   }, [firestoreLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Auth actions ─────────────────────────────────────────────
-  const handleSignIn  = () => signInWithPopup(auth, googleProvider).catch(() => {});
+  const handleSignIn  = () => signInWithRedirect(auth, googleProvider);
   const handleSignOut = () => { signOut(auth); setSettingsOpen(false); };
 
   // ------------ habit ops ------------
